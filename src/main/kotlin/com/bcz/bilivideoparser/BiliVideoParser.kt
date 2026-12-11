@@ -28,7 +28,7 @@ object BiliVideoParser : KotlinPlugin(
     JvmPluginDescription(
         id = "com.bcz.bilivideoparser",
         name = "BiliVideoParser",
-        version = "2.4.1"
+        version = "2.4.2"
     ) {
         author("Bcz")
     }

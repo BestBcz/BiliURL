@@ -8,7 +8,7 @@ plugins {
 
 
 group = "com.bcz"
-version = "2.4.1"
+version = "2.4.2"
 
 repositories {
     maven("https://maven.aliyun.com/repository/public") // 加速依赖下载
