@@ -478,6 +478,42 @@ object BiliVideoParser : KotlinPlugin(
         }
     }
 
+    private suspend fun GroupMessageEvent.handleOfficialMiniAppCard(rawText: String): Boolean {
+        val card = QqMiniAppCardParser.parse(rawText) ?: return false
+        if (!QqMiniAppCardParser.isBilibiliCard(card)) return false
+
+        if (!card.url.isNullOrBlank() && handleBilibiliUrl(card.url)) {
+            return true
+        }
+
+        val title = QqMiniAppCardParser.effectiveTitle(card) ?: return false
+        val searchRateKey = "miniapp:$title"
+        if (isRateLimited(searchRateKey, "MiniApp")) {
+            return true
+        }
+
+        logger.info("检测到 QQ 官方 B站小程序卡片，尝试按标题反查 BV 号: $title")
+        val bvId = try {
+            withContext(Dispatchers.IO) { biliApi.searchVideoByTitle(title) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            parseCache.remove(searchRateKey)
+            logger.warning("QQ 官方 B站小程序标题反查异常: ${e.message}")
+            return false
+        }
+
+        if (bvId == null) {
+            logger.warning("QQ 官方 B站小程序卡片未能按标题匹配到对应视频: $title")
+            return false
+        }
+
+        logger.info("QQ 官方 B站小程序卡片标题反查成功: $title -> $bvId")
+        val video = VideoReference(normalizeBvId(bvId))
+        handleParsedBVId(group, video, video.longUrl(), sender.id)
+        return true
+    }
+
     private suspend fun GroupMessageEvent.handleBilibiliUrl(url: String, qqAppJson: String? = null): Boolean {
         val originalLink = extractBilibiliUrlFromText(url) ?: url
         // Resolve a short link once, before routing to a video, article or dynamic parser.
@@ -916,6 +952,8 @@ object BiliVideoParser : KotlinPlugin(
                         val videoLink = if (Config.useShortLink) longUrl else video.longUrl()
                         handleParsedBVId(group, video, videoLink, sender.id)
                     }
+                } else {
+                    handleOfficialMiniAppCard(rawText)
                 }
             }
         }

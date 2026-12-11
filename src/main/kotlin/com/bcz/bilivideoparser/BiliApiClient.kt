@@ -35,6 +35,47 @@ internal class BiliApiClient(
         throw IOException("视频详情接口和网页解析均失败: ${failure?.message}", failure)
     }
 
+    /** Search Bilibili videos by title (used for QQ official mini-app plain-text cards that omit URLs). */
+    fun searchVideoByTitle(title: String): String? {
+        val keywords = QqMiniAppCardParser.buildSearchKeywords(title)
+        if (keywords.isEmpty()) return null
+
+        for (keyword in keywords) {
+            val candidates = searchVideoCandidates(keyword)
+            val best = QqMiniAppCardParser.selectBestVideoMatch(title, candidates)
+            if (best != null) {
+                return best.bvId
+            }
+        }
+        return null
+    }
+
+    private fun searchVideoCandidates(keyword: String): List<QqMiniAppCardParser.VideoCandidate> {
+        val typeParams = mapOf(
+            "search_type" to "video",
+            "keyword" to keyword,
+            "page" to "1",
+            "page_size" to "10"
+        )
+        val allParams = mapOf(
+            "keyword" to keyword
+        )
+        val sources = listOf<() -> List<QqMiniAppCardParser.VideoCandidate>>(
+            { extractSearchTypeVideos(apiData(signedUrl("/x/web-interface/wbi/search/type", typeParams))) },
+            { extractSearchTypeVideos(apiData("$API/x/web-interface/search/type?${WbiSigner.query(typeParams)}")) },
+            { extractSearchAllVideos(apiData(signedUrl("/x/web-interface/wbi/search/all/v2", allParams))) }
+        )
+        for (source in sources) {
+            try {
+                val results = source()
+                if (results.isNotEmpty()) return results
+            } catch (e: Exception) {
+                warning("视频标题搜索备用接口: ${e.message}")
+            }
+        }
+        return emptyList()
+    }
+
     /** Request a single MP4 containing both audio and video; DASH/FLV need a muxer. */
     fun getPlaybackUrls(bvId: String, cid: Long, quality: String): List<String> {
         return getMp4Playback(bvId, cid, quality).videoUrls
@@ -138,6 +179,43 @@ internal class BiliApiClient(
     companion object {
         private const val API = "https://api.bilibili.com"
         const val USER_AGENT = BiliHttpClient.USER_AGENT
+        private val SEARCH_BV_REGEX = Regex("""^[Bb][Vv]1[FcwAPNKTMug3GV5Lj7EJnHpWsx4tb8haYeviqBz6rkCy12mUSDQX9RdoZf]{9}$""")
+
+        private fun extractSearchTypeVideos(data: JsonObject): List<QqMiniAppCardParser.VideoCandidate> {
+            val resultArray = data.get("result")?.takeIf { it.isJsonArray }?.asJsonArray ?: return emptyList()
+            val list = mutableListOf<QqMiniAppCardParser.VideoCandidate>()
+            for (el in resultArray) {
+                if (!el.isJsonObject) continue
+                parseSearchVideoItem(el.asJsonObject)?.let(list::add)
+            }
+            return list
+        }
+
+        private fun extractSearchAllVideos(data: JsonObject): List<QqMiniAppCardParser.VideoCandidate> {
+            val resultArray = data.get("result")?.takeIf { it.isJsonArray }?.asJsonArray ?: return emptyList()
+            val list = mutableListOf<QqMiniAppCardParser.VideoCandidate>()
+            for (groupEl in resultArray) {
+                if (!groupEl.isJsonObject) continue
+                val groupObj = groupEl.asJsonObject
+                if (groupObj.get("result_type")?.asString != "video") continue
+                val items = groupObj.get("data")?.takeIf { it.isJsonArray }?.asJsonArray ?: continue
+                for (itemEl in items) {
+                    if (!itemEl.isJsonObject) continue
+                    parseSearchVideoItem(itemEl.asJsonObject)?.let(list::add)
+                }
+            }
+            return list
+        }
+
+        private fun parseSearchVideoItem(obj: JsonObject): QqMiniAppCardParser.VideoCandidate? {
+            val rawBvid = obj.get("bvid")?.takeUnless { it.isJsonNull }?.asString?.trim() ?: return null
+            if (!SEARCH_BV_REGEX.matches(rawBvid)) return null
+            val bvid = "BV" + rawBvid.substring(2)
+            val title = obj.get("title")?.takeUnless { it.isJsonNull }?.asString ?: return null
+            val author = obj.get("author")?.takeUnless { it.isJsonNull }?.asString.orEmpty()
+            val pic = obj.get("pic")?.takeUnless { it.isJsonNull }?.asString.orEmpty()
+            return QqMiniAppCardParser.VideoCandidate(bvId = bvid, title = title, author = author, pic = pic)
+        }
 
         internal fun videoDataFromHtml(html: String): JsonObject {
             val marker = Regex("(?:window\\.)?__INITIAL_STATE__\\s*=\\s*").find(html)

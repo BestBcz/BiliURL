@@ -57,4 +57,24 @@ class BiliApiLiveTest {
             println("Verified $bvId: cid=${video["cid"]}, readable MP4, ${urls.size} CDN candidates")
         }
     }
+
+    @Test
+    fun `QQ official mini-app card title resolves to real Bilibili video`() {
+        assumeTrue(System.getenv("BILIURL_LIVE_TESTS") == "true")
+        val cardText = """
+            [卡片消息] 小程序
+            摘要: [QQ小程序]三个阶段都过的，不是穿越者就是云玩家，而我肯定是后者...《major作业第四期》
+            source: 哔哩哔哩
+            source_logo: https://open.gtimg.cn/open/app_icon/00/95/17/76/100951776_100_m.png?t=1796867958
+            title: 三个阶段都过的，不是穿越者就是云玩家，而我肯定是后者...《major作业第四期》
+        """.trimIndent()
+        val card = QqMiniAppCardParser.parse(cardText)
+        assertTrue(card != null && QqMiniAppCardParser.isBilibiliCard(card))
+        val title = QqMiniAppCardParser.effectiveTitle(card)!!
+        val client = BiliApiClient(warning = { println(it) })
+        val bvId = client.searchVideoByTitle(title)
+        assertTrue(bvId != null && bvId.startsWith("BV1"), "Expected matching BV ID for title: $title")
+        val details = client.getVideoData(bvId)
+        println("Live mini-app search resolved: $title -> $bvId (${details["title"].asString})")
+    }
 }
